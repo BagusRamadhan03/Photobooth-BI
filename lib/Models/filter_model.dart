@@ -60,10 +60,26 @@ class PhotoFilterPreset {
     double bB = (sb + s) * scale * (1.0 - sep * 0.25);
 
     return <double>[
-      rR, rG, rB, 0, offset,
-      gR, gG, gB, 0, offset,
-      bR, bG, bB, 0, offset,
-      0, 0, 0, 1, 0,
+      rR,
+      rG,
+      rB,
+      0,
+      offset,
+      gR,
+      gG,
+      gB,
+      0,
+      offset,
+      bR,
+      bG,
+      bB,
+      0,
+      offset,
+      0,
+      0,
+      0,
+      1,
+      0,
     ];
   }
 }

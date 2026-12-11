@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
-import '../main.dart';
-import '../models/user_model.dart';
+
+import 'package:bussines_intelligence/Models/user_model.dart';
+import 'package:bussines_intelligence/theme/app_colors.dart';
+import 'package:bussines_intelligence/theme/app_spacing.dart';
+import 'package:bussines_intelligence/main.dart';
+import 'components/ui_kit.dart';
 
 class AccountSettingsView extends StatefulWidget {
   const AccountSettingsView({super.key});
@@ -21,358 +25,695 @@ class _AccountSettingsViewState extends State<AccountSettingsView> {
     super.dispose();
   }
 
+  void _confirmLogout(StudioController controller) {
+    showDialog(
+      context: context,
+      builder: (ctx) {
+        return Dialog(
+          backgroundColor: Colors.transparent,
+          insetPadding: const EdgeInsets.all(20),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 400),
+            child: SoftCard(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Icon(
+                    Icons.logout_rounded,
+                    color: AppColors.danger,
+                    size: 34,
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    'Keluar dari studio?',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(ctx).textTheme.titleLarge,
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Sesi akan ditutup dan kamu kembali ke layar login.',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(ctx).textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 18),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: () => Navigator.of(ctx).pop(),
+                          child: const Text('Batal'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: FilledButton(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: AppColors.danger,
+                          ),
+                          onPressed: () {
+                            Navigator.of(ctx).pop();
+                            controller.logout();
+                          },
+                          child: const Text('Keluar'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildProfile(StudioController controller) {
+    final user = controller.currentUser;
+    final totalPhotos = controller.historyList.fold<int>(
+      0,
+      (sum, item) => sum + item.photos.length,
+    );
+
+    return SoftCard(
+      padding: EdgeInsets.zero,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(22),
+            decoration: const BoxDecoration(
+              gradient: AppColors.pastelGradient,
+              borderRadius: BorderRadius.vertical(
+                top: Radius.circular(AppSpacing.radiusLg),
+              ),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 72,
+                  height: 72,
+                  decoration: BoxDecoration(
+                    gradient: AppColors.primaryGradient,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: Colors.white, width: 3),
+                    boxShadow: [
+                      BoxShadow(
+                        color: AppColors.primary.withValues(alpha: 0.3),
+                        blurRadius: 18,
+                        offset: const Offset(0, 8),
+                      ),
+                    ],
+                  ),
+                  alignment: Alignment.center,
+                  child: Text(
+                    user.avatarInitials,
+                    style: const TextStyle(
+                      fontSize: 24,
+                      fontWeight: FontWeight.w900,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      PillBadge(
+                        label: user.tier,
+                        icon: Icons.workspace_premium_rounded,
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        user.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 21,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.5,
+                          color: AppColors.ink,
+                        ),
+                      ),
+                      Text(
+                        user.identifier,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: AppColors.inkSoft,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () {
+                    setState(() {
+                      _isEditing = !_isEditing;
+                      _nameCtrl.text = user.name;
+                      _phoneCtrl.text = user.phoneBackup;
+                    });
+                  },
+                  style: OutlinedButton.styleFrom(
+                    backgroundColor: Colors.white.withValues(alpha: 0.6),
+                  ),
+                  icon: Icon(
+                    _isEditing ? Icons.close_rounded : Icons.edit_outlined,
+                    size: 15,
+                  ),
+                  label: Text(_isEditing ? 'Batal' : 'Edit'),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    _StatItem(
+                      label: 'Sesi',
+                      value: '${controller.historyList.length}',
+                      icon: Icons.photo_library_rounded,
+                    ),
+                    _StatItem(
+                      label: 'Layout',
+                      value: '${controller.allLayouts.length}',
+                      icon: Icons.dashboard_customize_rounded,
+                    ),
+                    _StatItem(
+                      label: 'Foto',
+                      value: '$totalPhotos',
+                      icon: Icons.camera_alt_rounded,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                if (_isEditing) ...[
+                  TextField(
+                    controller: _nameCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Nama Lengkap',
+                      prefixIcon: Icon(Icons.person_outline_rounded),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: _phoneCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Nomor Telepon',
+                      prefixIcon: Icon(Icons.phone_iphone_rounded),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  GradientButton(
+                    label: 'Simpan Perubahan',
+                    icon: Icons.check_rounded,
+                    onPressed: () {
+                      controller.updateProfileInfo(
+                        name: _nameCtrl.text,
+                        phone: _phoneCtrl.text,
+                      );
+                      setState(() => _isEditing = false);
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Profil berhasil diperbarui.'),
+                        ),
+                      );
+                    },
+                  ),
+                ] else ...[
+                  _InfoTile(
+                    icon: Icons.verified_user_outlined,
+                    label: 'Metode Login',
+                    value: user.method,
+                  ),
+                  _InfoTile(
+                    icon: Icons.alternate_email_rounded,
+                    label: 'Identitas Akun',
+                    value: user.identifier,
+                  ),
+                  _InfoTile(
+                    icon: Icons.phone_iphone_rounded,
+                    label: 'Nomor Terhubung',
+                    value: user.phoneBackup,
+                  ),
+                  _InfoTile(
+                    icon: Icons.calendar_today_rounded,
+                    label: 'Bergabung Sejak',
+                    value: user.joinDate,
+                  ),
+                ],
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: AppColors.danger.withValues(alpha: 0.05),
+                    borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+                    border: Border.all(
+                      color: AppColors.danger.withValues(alpha: 0.18),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      const Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Keluar dari Sesi',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                                color: AppColors.ink,
+                              ),
+                            ),
+                            Text(
+                              'Kembali ke layar login dengan animasi shutter.',
+                              style: TextStyle(
+                                fontSize: 10,
+                                color: AppColors.inkSoft,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: () => _confirmLogout(controller),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppColors.danger,
+                          side: BorderSide(
+                            color: AppColors.danger.withValues(alpha: 0.35),
+                          ),
+                        ),
+                        icon: const Icon(Icons.logout_rounded, size: 16),
+                        label: const Text('Logout'),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildGuide() {
+    return SoftCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const SectionHeader(
+            eyebrow: 'Panduan',
+            title: 'Cara Pakai Studio',
+            subtitle: 'Tiga langkah simpel untuk hasil foto terbaik.',
+          ),
+          const SizedBox(height: 16),
+          const _GuideStep(
+            number: '1',
+            title: 'Pilih frame & effect',
+            description:
+                'Buka Studio, tap kartu Frame atau Effect untuk memilih gaya favoritmu.',
+            icon: Icons.dashboard_customize_rounded,
+          ),
+          const _GuideStep(
+            number: '2',
+            title: 'Ambil foto',
+            description:
+                'Tekan shutter besar. Countdown akan berjalan otomatis sesuai jumlah slot.',
+            icon: Icons.camera_alt_rounded,
+          ),
+          const _GuideStep(
+            number: '3',
+            title: 'Simpan & bagikan',
+            description:
+                'Simpan ke galeri, export PNG, atau foto ulang slot tertentu dengan tap nomor.',
+            icon: Icons.download_rounded,
+            last: true,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSwitchAccount(StudioController controller) {
+    final user = controller.currentUser;
+    final accounts = <UserProfile>[
+      ...controller.mockGoogleAccounts,
+      const UserProfile(
+        name: 'Member Mobile',
+        method: 'Nomor Handphone (OTP SMS)',
+        identifier: '+62 813-7788-9900',
+        phoneBackup: '+62 813-7788-9900',
+        avatarInitials: 'HP',
+        tier: 'Verified Mobile Member',
+        joinDate: '10 Nov 2026',
+      ),
+    ];
+
+    return SoftCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const SectionHeader(
+            title: 'Ganti Akun',
+            subtitle: 'Pindah akun tanpa kehilangan galeri foto.',
+          ),
+          const SizedBox(height: 14),
+          ...accounts.map((account) {
+            final current = user.identifier == account.identifier;
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Material(
+                color:
+                    current ? AppColors.surfaceMuted : AppColors.surfaceSoft,
+                borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+                child: InkWell(
+                  onTap: () {
+                    if (!current) {
+                      controller.switchActiveAccount(account);
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Beralih ke ${account.name}.')),
+                      );
+                    }
+                  },
+                  borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+                  child: Padding(
+                    padding: const EdgeInsets.all(11),
+                    child: Row(
+                      children: [
+                        CircleAvatar(
+                          radius: 19,
+                          backgroundColor:
+                              current ? AppColors.primary : Colors.white,
+                          child: Text(
+                            account.avatarInitials,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                              color:
+                                  current ? Colors.white : AppColors.inkSoft,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                account.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: AppColors.ink,
+                                ),
+                              ),
+                              Text(
+                                account.identifier,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 9.5,
+                                  color: AppColors.inkFaint,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (current)
+                          const PillBadge(
+                            label: 'Aktif',
+                            icon: Icons.check_rounded,
+                            background: AppColors.primary,
+                            foreground: Colors.white,
+                          )
+                        else
+                          const Icon(
+                            Icons.swap_horiz_rounded,
+                            size: 18,
+                            color: AppColors.inkFaint,
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            );
+          }),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final controller = StudioControllerScope.of(context);
-    final user = controller.currentUser;
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
       child: Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 1140),
-          child: Wrap(
-            spacing: 20,
-            runSpacing: 20,
-            children: [
-              // KIRI: DATA DIRI AKUN (GOOGLE / NOMOR TELEPON) & LOGOUT
-              SizedBox(
-                width: 620,
-                child: Container(
-                  padding: const EdgeInsets.all(24),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF111827),
-                    borderRadius: BorderRadius.circular(24),
-                    border: Border.all(color: Colors.white12),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          CircleAvatar(
-                            radius: 30,
-                            backgroundColor: const Color(0xFFD946EF),
-                            child: Text(
-                              user.avatarInitials,
-                              style: const TextStyle(
-                                fontSize: 20,
-                                fontWeight: FontWeight.w900,
-                                color: Colors.white,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 16),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                    vertical: 3,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0x33D946EF),
-                                    borderRadius: BorderRadius.circular(12),
-                                  ),
-                                  child: Text(
-                                    user.tier,
-                                    style: const TextStyle(
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.bold,
-                                      color: Color(0xFFF5D0FE),
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  user.name,
-                                  style: const TextStyle(
-                                    fontSize: 20,
-                                    fontWeight: FontWeight.w900,
-                                  ),
-                                ),
-                                Text(
-                                  user.method,
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    color: Colors.white60,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          OutlinedButton.icon(
-                            onPressed: () {
-                              setState(() {
-                                _isEditing = !_isEditing;
-                                _nameCtrl.text = user.name;
-                                _phoneCtrl.text = user.phoneBackup;
-                              });
-                            },
-                            icon: const Icon(Icons.edit_outlined, size: 16),
-                            label: Text(_isEditing ? 'Batal' : 'Edit Profil'),
-                          ),
-                        ],
-                      ),
-                      const Divider(height: 32),
-                      if (_isEditing) ...[
-                        TextField(
-                          controller: _nameCtrl,
-                          decoration: const InputDecoration(
-                            labelText: 'Nama Lengkap Member',
-                            border: OutlineInputBorder(),
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        TextField(
-                          controller: _phoneCtrl,
-                          decoration: const InputDecoration(
-                            labelText: 'Nomor Telepon Terhubung',
-                            border: OutlineInputBorder(),
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        FilledButton.icon(
-                          onPressed: () {
-                            controller.updateProfileInfo(
-                              name: _nameCtrl.text,
-                              phone: _phoneCtrl.text,
-                            );
-                            setState(() => _isEditing = false);
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                  'Data profil akun berhasil diperbarui!',
-                                ),
-                              ),
-                            );
-                          },
-                          icon: const Icon(Icons.check),
-                          label: const Text('Simpan Perubahan Data Diri'),
-                        ),
-                      ] else ...[
-                        _buildInfoTile(
-                          icon: Icons.verified_user_outlined,
-                          label: 'Metode Login Aktif',
-                          value: user.method,
-                        ),
-                        _buildInfoTile(
-                          icon: Icons.alternate_email,
-                          label: 'Identitas Akun (Gmail / No. HP)',
-                          value: user.identifier,
-                        ),
-                        _buildInfoTile(
-                          icon: Icons.phone_iphone,
-                          label: 'Nomor Handphone Terdaftar',
-                          value: user.phoneBackup,
-                        ),
-                        _buildInfoTile(
-                          icon: Icons.bar_chart_rounded,
-                          label: 'Statistik Sesi Studio',
-                          value:
-                              '${controller.historyList.length} Sesi Foto • ${controller.layouts.length} Koleksi Layout',
-                        ),
-                      ],
-                      const Divider(height: 32),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          const Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Keluar dari Sesi Akun',
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 14,
-                                  ),
-                                ),
-                                Text(
-                                  'Kembali ke layar Login awal dengan animasi penutup kamera.',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: Colors.white60,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          FilledButton.icon(
-                            onPressed: controller.logout,
-                            style: FilledButton.styleFrom(
-                              backgroundColor: Colors.redAccent,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 20,
-                                vertical: 14,
-                              ),
-                            ),
-                            icon: const Icon(Icons.logout),
-                            label: const Text(
-                              'Logout Akun',
-                              style: TextStyle(fontWeight: FontWeight.bold),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-
-              // KANAN: SWITCH AKUN CEPAT (GOOGLE GMAIL / NOMOR TELEPON)
-              SizedBox(
-                width: 460,
-                child: Container(
-                  padding: const EdgeInsets.all(24),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF111827),
-                    borderRadius: BorderRadius.circular(24),
-                    border: Border.all(color: Colors.white12),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'Ganti Akun Cepat (Switch Account)',
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      const Text(
-                        'Simulasi berpindah akun antara login Google (Gmail) dan Nomor Handphone tanpa kehilangan history foto.',
-                        style: TextStyle(fontSize: 12, color: Colors.white60),
-                      ),
-                      const SizedBox(height: 16),
-                      ...controller.mockGoogleAccounts.map((acc) {
-                        final isCurrent = user.identifier == acc.identifier;
-                        return Padding(
-                          padding: const EdgeInsets.only(bottom: 10),
-                          child: ListTile(
-                            onTap: () => controller.switchActiveAccount(acc),
-                            tileColor: isCurrent
-                                ? const Color(0x33D946EF)
-                                : const Color(0xFF1F2937),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(14),
-                              side: BorderSide(
-                                color: isCurrent
-                                    ? const Color(0xFFD946EF)
-                                    : Colors.white12,
-                              ),
-                            ),
-                            leading: CircleAvatar(
-                              backgroundColor: const Color(0xFFD946EF),
-                              child: Text(
-                                acc.avatarInitials,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ),
-                            title: Text(
-                              acc.name,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.bold,
-                                fontSize: 13,
-                              ),
-                            ),
-                            subtitle: Text(
-                              acc.identifier,
-                              style: const TextStyle(fontSize: 11),
-                            ),
-                            trailing: isCurrent
-                                ? const Chip(
-                                    label: Text(
-                                      'Aktif',
-                                      style: TextStyle(fontSize: 10),
-                                    ),
-                                  )
-                                : const Icon(Icons.swap_horiz),
-                          ),
-                        );
-                      }),
-                      ListTile(
-                        onTap: () {
-                          controller.switchActiveAccount(
-                            const UserProfile(
-                              name: 'Member Mobile (+62 813-7788-9900)',
-                              method: 'Nomor Handphone (OTP SMS)',
-                              identifier: '+62 813-7788-9900',
-                              phoneBackup: '+62 813-7788-9900',
-                              avatarInitials: 'HP',
-                              tier: 'Verified Mobile Member',
-                              joinDate: '10 Nov 2026',
-                            ),
-                          );
-                        },
-                        tileColor: const Color(0xFF1E1B4B),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
-                          side: const BorderSide(color: Color(0xFF6366F1)),
-                        ),
-                        leading: const CircleAvatar(
-                          backgroundColor: Color(0xFF4F46E5),
-                          child: Icon(Icons.smartphone, color: Colors.white),
-                        ),
-                        title: const Text(
-                          'Simulasi Akun Nomor Telepon',
-                          style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 13,
-                          ),
-                        ),
-                        subtitle: const Text(
-                          '+62 813-7788-9900 (OTP SMS)',
-                          style: TextStyle(fontSize: 11),
-                        ),
-                        trailing: const Icon(Icons.chevron_right),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
+          constraints: const BoxConstraints(maxWidth: 1160),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final wide = constraints.maxWidth >= 900;
+              final left = Column(
+                children: [
+                  _buildProfile(controller),
+                ],
+              );
+              final right = Column(
+                children: [
+                  _buildGuide(),
+                  const SizedBox(height: 14),
+                  _buildSwitchAccount(controller),
+                ],
+              );
+              if (wide) {
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(flex: 11, child: left),
+                    const SizedBox(width: 16),
+                    Expanded(flex: 9, child: right),
+                  ],
+                );
+              }
+              return Column(
+                children: [
+                  left,
+                  const SizedBox(height: 14),
+                  right,
+                ],
+              );
+            },
           ),
         ),
       ),
     );
   }
+}
 
-  Widget _buildInfoTile({
-    required IconData icon,
-    required String label,
-    required String value,
-  }) {
+class _StatItem extends StatelessWidget {
+  final String label;
+  final String value;
+  final IconData icon;
+
+  const _StatItem({
+    required this.label,
+    required this.value,
+    required this.icon,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
+      child: Container(
+        margin: const EdgeInsets.only(right: 8),
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: AppColors.surfaceSoft,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: AppColors.border),
+        ),
+        child: Column(
+          children: [
+            Icon(icon, size: 16, color: AppColors.primaryDeep),
+            const SizedBox(height: 4),
+            Text(
+              value,
+              style: const TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w800,
+                color: AppColors.ink,
+              ),
+            ),
+            Text(
+              label,
+              style: const TextStyle(
+                fontSize: 9,
+                fontWeight: FontWeight.w600,
+                color: AppColors.inkFaint,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _InfoTile extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final String value;
+
+  const _InfoTile({
+    required this.icon,
+    required this.label,
+    required this.value,
+  });
+
+  @override
+  Widget build(BuildContext context) {
     return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.all(14),
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: const Color(0xFF1F2937),
-        borderRadius: BorderRadius.circular(14),
+        color: AppColors.surfaceSoft,
+        borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
       ),
       child: Row(
         children: [
-          Icon(icon, color: const Color(0xFFD946EF), size: 20),
-          const SizedBox(width: 12),
+          Container(
+            width: 34,
+            height: 34,
+            decoration: BoxDecoration(
+              color: AppColors.surfaceMuted,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(icon, size: 17, color: AppColors.primaryDeep),
+          ),
+          const SizedBox(width: 10),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
                   label,
-                  style: const TextStyle(fontSize: 11, color: Colors.white60),
+                  style: const TextStyle(
+                    fontSize: 9.5,
+                    color: AppColors.inkFaint,
+                  ),
                 ),
                 Text(
                   value,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.bold,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.ink,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _GuideStep extends StatelessWidget {
+  final String number;
+  final String title;
+  final String description;
+  final IconData icon;
+  final bool last;
+
+  const _GuideStep({
+    required this.number,
+    required this.title,
+    required this.description,
+    required this.icon,
+    this.last = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.only(bottom: last ? 0 : 14),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Column(
+            children: [
+              Container(
+                width: 32,
+                height: 32,
+                decoration: const BoxDecoration(
+                  gradient: AppColors.primaryGradient,
+                  shape: BoxShape.circle,
+                ),
+                alignment: Alignment.center,
+                child: Text(
+                  number,
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+              if (!last)
+                Container(
+                  width: 2,
+                  height: 26,
+                  color: AppColors.border,
+                ),
+            ],
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(icon, size: 13, color: AppColors.primaryDeep),
+                    const SizedBox(width: 5),
+                    Expanded(
+                      child: Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.ink,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  description,
+                  style: const TextStyle(
+                    fontSize: 10.5,
+                    height: 1.5,
+                    color: AppColors.inkSoft,
                   ),
                 ),
               ],

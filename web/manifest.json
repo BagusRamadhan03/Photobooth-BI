@@ -1,12 +1,12 @@
 {
-    "name": "bussines_intelligence",
-    "short_name": "bussines_intelligence",
+    "name": "Baroedak Photobooth",
+    "short_name": "Baroedak",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
-    "orientation": "portrait-primary",
+    "background_color": "#FFF8F6",
+    "theme_color": "#FB7185",
+    "description": "Studio photobooth pastel dengan frame, effect, dan layout custom.",
+    "orientation": "any",
     "prefer_related_applications": false,
     "icons": [
         {

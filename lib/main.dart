@@ -1,24 +1,87 @@
+import 'dart:async';
+import 'dart:ui';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'models/user_model.dart';
-import 'controllers/studio_controller.dart';
+import 'package:bussines_intelligence/Models/user_model.dart';
+
+import 'Controllers/studio_controller.dart';
+import 'theme/app_theme.dart';
+
+export 'Controllers/studio_controller.dart';
+import 'views/app_error_view.dart';
 import 'views/auth_view.dart';
-import 'views/shutter_transition_view.dart';
+import 'views/bootstrap_loading_view.dart';
 import 'views/main_shell_view.dart';
+import 'views/shutter_transition_view.dart';
 
 void main() {
-  WidgetsFlutterBinding.ensureInitialized();
-  runApp(const SnapStudioMvcApp());
+  runZonedGuarded(
+    () {
+      WidgetsFlutterBinding.ensureInitialized();
+      debugPrint('[Boot] Baroedak Photobooth mulai dijalankan.');
+
+      FlutterError.onError = (details) {
+        FlutterError.presentError(details);
+        debugPrint(
+          '[Boot] FlutterError: ${details.exceptionAsString()}\n'
+          '${details.stack ?? ''}',
+        );
+      };
+
+      PlatformDispatcher.instance.onError = (error, stack) {
+        debugPrint('[Boot] Uncaught platform error: $error\n$stack');
+        return true;
+      };
+
+      ErrorWidget.builder = (details) {
+        return AppErrorView(
+          message: 'Terjadi kendala saat menampilkan studio. Data sesi kamu tetap aman.',
+          details: details.exceptionAsString(),
+          onRetry: () {
+            debugPrint('[Boot] Merestart root widget setelah error render.');
+            _runAppSafely();
+          },
+        );
+      };
+
+      _runAppSafely();
+    },
+    (error, stack) {
+      debugPrint('[Boot] Zona error tertangkap: $error\n$stack');
+    },
+  );
 }
 
-/// Root Widget Aplikasi SnapStudio Photobooth dengan Arsitektur MVC
-class SnapStudioMvcApp extends StatefulWidget {
-  const SnapStudioMvcApp({super.key});
+void _runAppSafely() {
+  try {
+    runApp(const BaroedakPhotoboothApp());
+    debugPrint('[Boot] Root widget berhasil dipasang.');
+  } catch (error, stack) {
+    debugPrint('[Boot] Gagal memasang root widget: $error\n$stack');
+    runApp(
+      MaterialApp(
+        debugShowCheckedModeBanner: false,
+        theme: AppTheme.light,
+        home: AppErrorView(
+          message: 'Aplikasi gagal memulai. Tekan tombol di bawah untuk mencoba lagi.',
+          details: error.toString(),
+          onRetry: _runAppSafely,
+        ),
+      ),
+    );
+  }
+}
+
+/// Root Widget Aplikasi Baroedak Photobooth dengan Arsitektur MVC
+class BaroedakPhotoboothApp extends StatefulWidget {
+  const BaroedakPhotoboothApp({super.key});
 
   @override
-  State<SnapStudioMvcApp> createState() => _SnapStudioMvcAppState();
+  State<BaroedakPhotoboothApp> createState() => _BaroedakPhotoboothAppState();
 }
 
-class _SnapStudioMvcAppState extends State<SnapStudioMvcApp> {
+class _BaroedakPhotoboothAppState extends State<BaroedakPhotoboothApp> {
   late final StudioController _controller;
 
   @override
@@ -38,23 +101,24 @@ class _SnapStudioMvcAppState extends State<SnapStudioMvcApp> {
     return StudioControllerScope(
       controller: _controller,
       child: MaterialApp(
-        title: 'SnapStudio Photobooth (MVC)',
+        title: 'Baroedak Photobooth',
         debugShowCheckedModeBanner: false,
-        themeMode: ThemeMode.dark,
-        darkTheme: ThemeData(
-          brightness: Brightness.dark,
-          scaffoldBackgroundColor: const Color(0xFF090D16),
-          colorScheme: const ColorScheme.dark(
-            primary: Color(0xFFD946EF), // Fuchsia 500
-            secondary: Color(0xFF6366F1), // Indigo 500
-            surface: Color(0xFF111827),
-          ),
-          useMaterial3: true,
-          fontFamily: 'sans-serif',
+        scrollBehavior: const MaterialScrollBehavior().copyWith(
+          dragDevices: {
+            PointerDeviceKind.touch,
+            PointerDeviceKind.mouse,
+            PointerDeviceKind.trackpad,
+            PointerDeviceKind.stylus,
+          },
         ),
+        themeMode: ThemeMode.light,
+        theme: AppTheme.light,
         home: AnimatedBuilder(
           animation: _controller,
           builder: (context, _) {
+            if (!_controller.isInitialized) {
+              return const BootstrapLoadingView();
+            }
             switch (_controller.authStatus) {
               case AuthStatus.unauthenticated:
                 return const AuthView();
@@ -81,8 +145,8 @@ class StudioControllerScope extends InheritedNotifier<StudioController> {
   }) : super(notifier: controller);
 
   static StudioController of(BuildContext context) {
-    final scope =
-    context.dependOnInheritedWidgetOfExactType<StudioControllerScope>();
+    final scope = context
+        .dependOnInheritedWidgetOfExactType<StudioControllerScope>();
     assert(scope != null, 'StudioControllerScope tidak ditemukan di context');
     return scope!.notifier!;
   }

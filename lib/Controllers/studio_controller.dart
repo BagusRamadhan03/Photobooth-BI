@@ -1,10 +1,20 @@
 import 'dart:async';
-import 'dart:typed_data';
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
-import '../models/user_model.dart';
-import '../models/filter_model.dart';
-import '../models/layout_model.dart';
-import '../models/history_model.dart';
+import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:bussines_intelligence/Models/background_model.dart';
+import 'package:bussines_intelligence/Models/camera_mode.dart';
+import 'package:bussines_intelligence/Models/filter_model.dart';
+import 'package:bussines_intelligence/Models/history_model.dart';
+import 'package:bussines_intelligence/Models/layout_model.dart';
+import 'package:bussines_intelligence/Models/user_model.dart';
+import 'package:bussines_intelligence/data/background_presets.dart';
+import 'package:bussines_intelligence/data/frame_presets.dart';
+import 'package:bussines_intelligence/services/background_compositor.dart';
+import 'package:bussines_intelligence/services/background_segmentation.dart';
 
 /// Controller Utama (MVC) yang mengelola seluruh state dan logika bisnis aplikasi
 class StudioController extends ChangeNotifier {
@@ -59,7 +69,32 @@ class StudioController extends ChangeNotifier {
   int shotIntervalSec = 3; // 3s, 5s, 10s
   int sessionDurationMin = 10; // 5m, 10m, 15m
   int sessionRemainingSec = 600;
+  bool sessionUnlimited = false;
+  bool get sessionExpired => !sessionUnlimited && sessionRemainingSec <= 0;
+  bool grainEnabled = false;
+  bool vignetteEnabled = false;
+  bool lightLeakEnabled = false;
+  bool timestampEnabled = true;
+  int? retakingSlotIndex;
+  static List<CapturedShotData> defaultSampleShots = [
+    CapturedShotData(
+      poseIndex: 0,
+      label: 'POSE 1',
+      capturedAt: DateTime.now().subtract(Duration(minutes: 1)),
+    ),
+    CapturedShotData(
+      poseIndex: 1,
+      label: 'POSE 2',
+      capturedAt: DateTime.now().subtract(Duration(minutes: 2)),
+    ),
+    CapturedShotData(
+      poseIndex: 2,
+      label: 'POSE 3',
+      capturedAt: DateTime.now().subtract(Duration(minutes: 3)),
+    ),
+  ];
   Timer? _sessionTimer;
+  Future<Uint8List?> Function()? cameraCaptureHandler;
 
   // ==========================================
   // 3. STATE FILTER, LAYOUT, KAMERA, & HISTORY
@@ -72,8 +107,18 @@ class StudioController extends ChangeNotifier {
   double sepiaAdjust = 5;
   String selectedSticker = '✨';
 
-  late List<PhotoLayoutModel> layouts;
+  late List<PhotoLayoutModel> _presetLayouts;
+  final List<PhotoLayoutModel> _customLayouts = [];
   late String selectedLayoutId;
+
+  static const String customLayoutsStorageKey = 'studio.customLayouts';
+
+  CameraMode cameraMode = CameraMode.withoutBackground;
+  final List<PhotoBackgroundPreset> backgrounds = BackgroundPresets.all;
+  String selectedBackgroundId = BackgroundPresets.all.first.id;
+  bool isProcessingBackground = false;
+  bool isManualCapturing = false;
+  bool isInitialized = false;
 
   int simulatedPoseIndex = 0;
   List<CapturedShotData> capturedSlots = [];
@@ -84,8 +129,344 @@ class StudioController extends ChangeNotifier {
   late List<PhotoHistoryItem> historyList;
   late String selectedHistoryId;
 
+  SharedPreferences? _preferences;
+  BackgroundSegmenter? _backgroundSegmenter;
+  final Map<String, Uint8List> _backgroundBytesCache = {};
+  Future<void>? _initializationFuture;
+  bool _disposed = false;
+
   StudioController() {
     _initializeModels();
+    unawaited(initialize());
+  }
+
+  PhotoBackgroundPreset get activeBackground =>
+      BackgroundPresets.byId(selectedBackgroundId);
+
+  List<PhotoLayoutModel> get presetLayouts =>
+      List<PhotoLayoutModel>.unmodifiable(_presetLayouts);
+
+  List<PhotoLayoutModel> get customLayouts =>
+      List<PhotoLayoutModel>.unmodifiable(_customLayouts);
+
+  List<PhotoLayoutModel> get allLayouts => List<PhotoLayoutModel>.unmodifiable([
+    ..._presetLayouts,
+    ..._customLayouts,
+  ]);
+
+  List<PhotoLayoutModel> get layouts => allLayouts;
+
+  PhotoLayoutModel get defaultLayout => _presetLayouts.first;
+
+  bool get isBackgroundModeSupported => isBackgroundSegmentationSupported;
+
+  bool get isBackgroundModeActive => cameraMode.usesVirtualBackground;
+
+  bool get isCaptureBusy =>
+      isAutoCapturing || isManualCapturing || isProcessingBackground;
+
+  // ==========================================
+  // INITIALIZATION & PERSISTENCE
+  // ==========================================
+
+  /// Memulihkan setelan kecil dari perangkat. Foto tidak disimpan ke
+  /// SharedPreferences agar memori tidak membengkak.
+  Future<void> initialize() {
+    if (isInitialized) return Future<void>.value();
+    return _initializationFuture ??= _initializeInternal();
+  }
+
+  Future<void> _initializeInternal() async {
+    try {
+      _preferences = await SharedPreferences.getInstance().timeout(
+        const Duration(seconds: 3),
+      );
+      final restoredMode = CameraMode.fromStorage(
+        _preferences?.getString('studio.cameraMode'),
+      );
+      if (restoredMode.usesVirtualBackground && !isBackgroundModeSupported) {
+        cameraMode = CameraMode.withoutBackground;
+      } else {
+        cameraMode = restoredMode;
+      }
+
+      final restoredBackground = _preferences?.getString('studio.backgroundId');
+      if (BackgroundPresets.contains(restoredBackground)) {
+        selectedBackgroundId = restoredBackground!;
+      }
+
+      await _restoreCustomLayouts();
+
+      final restoredLayout = _preferences?.getString('studio.layoutId');
+      if (restoredLayout != null &&
+          allLayouts.any((layout) => layout.id == restoredLayout)) {
+        selectedLayoutId = restoredLayout;
+      }
+
+      final restoredFilter = _preferences?.getString('studio.filterId');
+      if (restoredFilter != null &&
+          filters.any((filter) => filter.id == restoredFilter)) {
+        selectedFilterId = restoredFilter;
+        final filter = activeFilter;
+        brightnessAdjust = filter.defaultBrightness;
+        contrastAdjust = filter.defaultContrast;
+        saturationAdjust = filter.defaultSaturation;
+        sepiaAdjust = filter.defaultSepia;
+      }
+
+      final restoredInterval = _preferences?.getInt('studio.shotIntervalSec');
+      if (restoredInterval != null && [3, 5, 10].contains(restoredInterval)) {
+        shotIntervalSec = restoredInterval;
+      }
+
+      final restoredDuration = _preferences?.getInt(
+        'studio.sessionDurationMin',
+      );
+      if (restoredDuration != null && [5, 10, 15].contains(restoredDuration)) {
+        sessionDurationMin = restoredDuration;
+        sessionRemainingSec = restoredDuration * 60;
+      }
+      debugPrint('[Studio] Setelan lokal berhasil dipulihkan.');
+    } catch (error) {
+      debugPrint('[Studio] Setelan lokal dilewati: $error');
+    } finally {
+      isInitialized = true;
+      _safeNotify();
+    }
+  }
+
+  Future<void> _persistString(String key, String value) async {
+    try {
+      await _preferences?.setString(key, value);
+    } catch (error) {
+      debugPrint('[Studio] Gagal menyimpan $key: $error');
+    }
+  }
+
+  Future<void> _persistInt(String key, int value) async {
+    try {
+      await _preferences?.setInt(key, value);
+    } catch (error) {
+      debugPrint('[Studio] Gagal menyimpan $key: $error');
+    }
+  }
+
+  Future<void> _restoreCustomLayouts() async {
+    final raw = _preferences?.getString(customLayoutsStorageKey);
+    if (raw == null || raw.trim().isEmpty) return;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) {
+        debugPrint('[Studio] Data layout custom bukan list, diabaikan.');
+        return;
+      }
+      final restored = <PhotoLayoutModel>[];
+      final usedIds = <String>{..._presetLayouts.map((item) => item.id)};
+      for (final entry in decoded) {
+        try {
+          if (entry is! Map) continue;
+          final model = PhotoLayoutModel.fromJson(
+            Map<String, dynamic>.from(entry),
+          );
+          final slots = model.customSlots;
+          if (model.id.trim().isEmpty ||
+              usedIds.contains(model.id) ||
+              slots == null ||
+              slots.isEmpty ||
+              model.slots != slots.length) {
+            continue;
+          }
+          final geometryError = validateCustomLayout(
+            name: model.name,
+            slots: slots,
+          );
+          if (geometryError != null) {
+            debugPrint(
+              '[Studio] Layout custom "${model.name}" diabaikan: $geometryError',
+            );
+            continue;
+          }
+          usedIds.add(model.id);
+          restored.add(model);
+        } catch (error) {
+          debugPrint('[Studio] Satu layout custom rusak dilewati: $error');
+        }
+      }
+      _customLayouts
+        ..clear()
+        ..addAll(restored);
+      debugPrint('[Studio] ${restored.length} layout custom dipulihkan.');
+    } catch (error) {
+      debugPrint('[Studio] Data layout custom rusak, diabaikan: $error');
+    }
+  }
+
+  Future<void> _persistCustomLayouts() async {
+    try {
+      final raw = jsonEncode(
+        _customLayouts.map((layout) => layout.toJson()).toList(),
+      );
+      await _preferences?.setString(customLayoutsStorageKey, raw);
+    } catch (error) {
+      debugPrint('[Studio] Gagal menyimpan layout custom: $error');
+      persistenceNotice = 'Layout aktif di sesi ini, tetapi gagal disimpan permanen di perangkat.';
+      _safeNotify();
+    }
+  }
+
+  void _safeNotify() {
+    if (!_disposed) notifyListeners();
+  }
+
+  bool selectCameraMode(CameraMode mode) {
+    if (mode.usesVirtualBackground && !isBackgroundModeSupported) {
+      persistenceNotice =
+          'Mode background membutuhkan perangkat Android/iOS dengan ML Kit. '
+          'Saat ini kamu tetap memakai mode tanpa background.';
+      _safeNotify();
+      return false;
+    }
+    if (cameraMode == mode) return true;
+    cameraMode = mode;
+    unawaited(_persistString('studio.cameraMode', mode.storageValue));
+    _safeNotify();
+    return true;
+  }
+
+  void selectBackground(String backgroundId) {
+    if (!BackgroundPresets.contains(backgroundId)) return;
+    selectedBackgroundId = backgroundId;
+    unawaited(_persistString('studio.backgroundId', backgroundId));
+    _safeNotify();
+  }
+
+  // ==========================================
+  // PUBLIC METHODS
+  // ==========================================
+
+  void loginAsDemo() {
+    authStatus = AuthStatus.authenticated;
+    currentUser = UserProfile(
+      name: 'Nadia Putri Pratama',
+      method: 'Google Account (Gmail)',
+      identifier: 'nadiaputri.studio@gmail.com',
+      phoneBackup: '+62 812-8899-4421',
+      avatarInitials: 'NP',
+      tier: 'SnapStudio Pro Member',
+      joinDate: '10 Nov 2026',
+    );
+    sessionUnlimited = true;
+    sessionRemainingSec = 600;
+    _initializeCapturedSlots(3);
+    notifyListeners();
+  }
+
+  void _initializeCapturedSlots(int count) {
+    capturedSlots = List.generate(
+      count,
+      (index) => CapturedShotData(
+        poseIndex: index,
+        label: 'POSE ${index + 1}',
+        capturedAt: DateTime.now().subtract(Duration(minutes: index + 1)),
+      ),
+    );
+    notifyListeners();
+  }
+
+  void updatePhotoEffects({
+    bool? grain,
+    bool? vignette,
+    bool? lightLeak,
+    bool? timestamp,
+  }) {
+    if (grain != null) grainEnabled = grain;
+    if (vignette != null) vignetteEnabled = vignette;
+    if (lightLeak != null) lightLeakEnabled = lightLeak;
+    if (timestamp != null) timestampEnabled = timestamp;
+    notifyListeners();
+  }
+
+  void deleteHistoryItem(String historyId) {
+    historyList.removeWhere((item) => item.id == historyId);
+    notifyListeners();
+  }
+
+  void clearHistory() {
+    historyList.clear();
+    sessionRemainingSec = 600;
+    notifyListeners();
+  }
+
+  void loadHistorySessionForRetake(String historyId) {
+    final item = historyList.firstWhere(
+      (entry) => entry.id == historyId,
+      orElse: () => historyList.first,
+    );
+    sessionRemainingSec = item.initialDurationSec;
+    if (allLayouts.any((layout) => layout.id == item.layoutId)) {
+      selectedLayoutId = item.layoutId;
+    }
+    if (filters.any((filter) => filter.id == item.filterId)) {
+      selectedFilterId = item.filterId;
+    }
+    cameraMode = item.cameraMode;
+    if (item.backgroundId != null &&
+        BackgroundPresets.contains(item.backgroundId)) {
+      selectedBackgroundId = item.backgroundId!;
+    }
+    capturedSlots = List<CapturedShotData>.from(item.photos);
+    activeTabIndex = 0;
+    notifyListeners();
+  }
+
+  Future<String?> deleteCustomLayout(String layoutId) async {
+    final index = _customLayouts.indexWhere((layout) => layout.id == layoutId);
+    if (index < 0) {
+      return 'Layout bawaan tidak dapat dihapus.';
+    }
+    final wasActive = selectedLayoutId == layoutId;
+    _customLayouts.removeAt(index);
+    if (wasActive) {
+      selectedLayoutId = defaultLayout.id;
+      capturedSlots = [];
+      await _persistString('studio.layoutId', selectedLayoutId);
+    }
+    _safeNotify();
+    await _persistCustomLayouts();
+    return null;
+  }
+
+  void extendSession() {
+    if (!sessionUnlimited) {
+      sessionRemainingSec = sessionRemainingSec + 300; // +5 menit
+    }
+    notifyListeners();
+  }
+
+  /// Notifikasi persistensi yang belum sempat ditampilkan ke user.
+  String? persistenceNotice;
+
+  /// Mengambil lalu membersihkan notifikasi persistensi.
+  /// Sengaja TIDAK memanggil [notifyListeners] agar listener di view
+  /// tidak memicu rantai notifikasi tak berujung.
+  String? consumePersistenceNotice() {
+    final notice = persistenceNotice;
+    persistenceNotice = null;
+    return notice;
+  }
+
+  void cancelCapture() {
+    isAutoCapturing = false;
+    isManualCapturing = false;
+    countdownNumber = null;
+    notifyListeners();
+  }
+
+  /// Menjalankan sesi satu jepretan untuk mengganti slot tertentu.
+  void retakeSpecificSlot(int slotIndex) {
+    if (isCaptureBusy) return;
+    if (slotIndex < 0 || slotIndex >= activeLayout.slots) return;
+    unawaited(_retakeSlot(slotIndex));
   }
 
   void _initializeModels() {
@@ -94,7 +475,8 @@ class StudioController extends ChangeNotifier {
         id: 'normal',
         name: 'Studio Natural',
         badge: 'Original',
-        description: 'Pencahayaan asli studio dengan warna jernih dan seimbang.',
+        description:
+            'Pencahayaan asli studio dengan warna jernih dan seimbang.',
         overlayTint: Colors.transparent,
         defaultBrightness: 100,
         defaultContrast: 100,
@@ -116,7 +498,8 @@ class StudioController extends ChangeNotifier {
         id: 'bw-noir',
         name: 'Classic B&W Noir',
         badge: 'Klasik',
-        description: 'Hitam putih kontras tinggi dengan kesan dramatis dan elegan.',
+        description:
+            'Hitam putih kontras tinggi dengan kesan dramatis dan elegan.',
         overlayTint: Color(0x18000000),
         defaultBrightness: 102,
         defaultContrast: 125,
@@ -138,7 +521,8 @@ class StudioController extends ChangeNotifier {
         id: 'vintage-90s',
         name: 'Vintage 90s Film',
         badge: 'Retro',
-        description: 'Tone kamera analog era 90-an dengan warna hangat nostalgik.',
+        description:
+            'Tone kamera analog era 90-an dengan warna hangat nostalgik.',
         overlayTint: Color(0x22F59E0B),
         defaultBrightness: 98,
         defaultContrast: 108,
@@ -159,59 +543,8 @@ class StudioController extends ChangeNotifier {
     ];
     selectedFilterId = filters[1].id;
 
-    layouts = [
-      PhotoLayoutModel(
-        id: 'strip-4',
-        name: 'Classic 4-Strip Vertical',
-        slots: 4,
-        cols: 1,
-        frameColor: const Color(0xFF18181B),
-        textColor: Colors.white,
-        accentTag: 'Best Seller',
-        watermark: 'SNAPSTUDIO • LIFE4CUTS',
-        canvasRatio: '1:2',
-        customSlots: generateDefaultFreeformSlots(4, 1),
-      ),
-      PhotoLayoutModel(
-        id: 'grid-2x2',
-        name: 'Modern 2x2 Grid Box',
-        slots: 4,
-        cols: 2,
-        frameColor: const Color(0xFFFDF2F8),
-        textColor: const Color(0xFF831843),
-        accentTag: 'Couple Favorite',
-        watermark: 'SWEET MOMENTS • SNAPSTUDIO',
-        canvasRatio: '2:3',
-        customSlots: generateDefaultFreeformSlots(4, 2),
-      ),
-      PhotoLayoutModel(
-        id: 'polaroid-1',
-        name: 'Single Polaroid Frame',
-        slots: 1,
-        cols: 1,
-        frameColor: Colors.white,
-        textColor: const Color(0xFF1E293B),
-        accentTag: 'Minimalis',
-        watermark: 'CAPTURED TODAY',
-        canvasRatio: '1:1',
-        customSlots: const [
-          CustomSlotBox(id: 'p1', x: 8, y: 8, w: 84, h: 72, radius: 10),
-        ],
-      ),
-      PhotoLayoutModel(
-        id: 'strip-3',
-        name: 'Pastel 3-Cut Story',
-        slots: 3,
-        cols: 1,
-        frameColor: const Color(0xFFEDE9FE),
-        textColor: const Color(0xFF4C1D95),
-        accentTag: 'Aesthetic',
-        watermark: 'DREAMY STUDIO BOOTH',
-        canvasRatio: '1:2',
-        customSlots: generateDefaultFreeformSlots(3, 1),
-      ),
-    ];
-    selectedLayoutId = layouts[0].id;
+    _presetLayouts = FramePresets.defaults();
+    selectedLayoutId = _presetLayouts.first.id;
 
     historyList = [
       PhotoHistoryItem(
@@ -222,11 +555,29 @@ class StudioController extends ChangeNotifier {
         filterId: 'soft-peach',
         customFrameColor: const Color(0xFF18181B),
         sticker: '✨',
+        initialDurationSec: 600,
+        cameraMode: CameraMode.withoutBackground,
         photos: [
-          CapturedShotData(poseIndex: 0, label: 'POSE #1 • PEACE', capturedAt: DateTime.now()),
-          CapturedShotData(poseIndex: 1, label: 'POSE #2 • SMILE', capturedAt: DateTime.now()),
-          CapturedShotData(poseIndex: 2, label: 'POSE #3 • COOL', capturedAt: DateTime.now()),
-          CapturedShotData(poseIndex: 3, label: 'POSE #4 • WINK', capturedAt: DateTime.now()),
+          CapturedShotData(
+            poseIndex: 0,
+            label: 'POSE #1 • PEACE',
+            capturedAt: DateTime.now(),
+          ),
+          CapturedShotData(
+            poseIndex: 1,
+            label: 'POSE #2 • SMILE',
+            capturedAt: DateTime.now(),
+          ),
+          CapturedShotData(
+            poseIndex: 2,
+            label: 'POSE #3 • COOL',
+            capturedAt: DateTime.now(),
+          ),
+          CapturedShotData(
+            poseIndex: 3,
+            label: 'POSE #4 • WINK',
+            capturedAt: DateTime.now(),
+          ),
         ],
       ),
       PhotoHistoryItem(
@@ -237,11 +588,30 @@ class StudioController extends ChangeNotifier {
         filterId: 'cyber-neon',
         customFrameColor: const Color(0xFFFDF2F8),
         sticker: '💖',
+        initialDurationSec: 600,
+        cameraMode: CameraMode.withBackground,
+        backgroundId: 'lilac-dream',
         photos: [
-          CapturedShotData(poseIndex: 3, label: 'SHOT #1 • NEON', capturedAt: DateTime.now()),
-          CapturedShotData(poseIndex: 4, label: 'SHOT #2 • VIBE', capturedAt: DateTime.now()),
-          CapturedShotData(poseIndex: 5, label: 'SHOT #3 • PARTY', capturedAt: DateTime.now()),
-          CapturedShotData(poseIndex: 1, label: 'SHOT #4 • CHEERS', capturedAt: DateTime.now()),
+          CapturedShotData(
+            poseIndex: 3,
+            label: 'SHOT #1 • NEON',
+            capturedAt: DateTime.now(),
+          ),
+          CapturedShotData(
+            poseIndex: 4,
+            label: 'SHOT #2 • VIBE',
+            capturedAt: DateTime.now(),
+          ),
+          CapturedShotData(
+            poseIndex: 5,
+            label: 'SHOT #3 • PARTY',
+            capturedAt: DateTime.now(),
+          ),
+          CapturedShotData(
+            poseIndex: 1,
+            label: 'SHOT #4 • CHEERS',
+            capturedAt: DateTime.now(),
+          ),
         ],
       ),
     ];
@@ -275,21 +645,27 @@ class StudioController extends ChangeNotifier {
   }
 
   // Getters untuk Model Aktif
-  PhotoLayoutModel get activeLayout =>
-      layouts.firstWhere((l) => l.id == selectedLayoutId, orElse: () => layouts.first);
+  PhotoLayoutModel get activeLayout => allLayouts.firstWhere(
+    (l) => l.id == selectedLayoutId,
+    orElse: () => defaultLayout,
+  );
 
-  PhotoFilterPreset get activeFilter =>
-      filters.firstWhere((f) => f.id == selectedFilterId, orElse: () => filters.first);
+  PhotoFilterPreset get activeFilter => filters.firstWhere(
+    (f) => f.id == selectedFilterId,
+    orElse: () => filters.first,
+  );
 
-  PhotoHistoryItem get activeHistoryItem =>
-      historyList.firstWhere((h) => h.id == selectedHistoryId, orElse: () => historyList.first);
+  PhotoHistoryItem get activeHistoryItem => historyList.firstWhere(
+    (h) => h.id == selectedHistoryId,
+    orElse: () => historyList.first,
+  );
 
   List<double> get currentActiveColorMatrix => activeFilter.buildColorMatrix(
-        brightness: brightnessAdjust,
-        contrast: contrastAdjust,
-        saturation: saturationAdjust,
-        sepia: sepiaAdjust,
-      );
+    brightness: brightnessAdjust,
+    contrast: contrastAdjust,
+    saturation: saturationAdjust,
+    sepia: sepiaAdjust,
+  );
 
   // ==========================================
   // ACTION CONTROLLER: LOGIN, REGISTER, LOGOUT
@@ -340,18 +716,22 @@ class StudioController extends ChangeNotifier {
 
   void setShotInterval(int seconds) {
     shotIntervalSec = seconds;
+    unawaited(_persistInt('studio.shotIntervalSec', seconds));
     notifyListeners();
   }
 
   void setSessionDuration(int minutes) {
     sessionDurationMin = minutes;
     sessionRemainingSec = minutes * 60;
+    unawaited(_persistInt('studio.sessionDurationMin', minutes));
     notifyListeners();
   }
 
   void selectLayout(String layoutId) {
+    if (!allLayouts.any((layout) => layout.id == layoutId)) return;
     selectedLayoutId = layoutId;
     capturedSlots = [];
+    unawaited(_persistString('studio.layoutId', layoutId));
     notifyListeners();
   }
 
@@ -362,6 +742,7 @@ class StudioController extends ChangeNotifier {
     contrastAdjust = f.defaultContrast;
     saturationAdjust = f.defaultSaturation;
     sepiaAdjust = f.defaultSepia;
+    unawaited(_persistString('studio.filterId', filterId));
     notifyListeners();
   }
 
@@ -401,73 +782,216 @@ class StudioController extends ChangeNotifier {
   }
 
   void clearCapturedSlots() {
-    if (isAutoCapturing) return;
+    if (isCaptureBusy) return;
     capturedSlots = [];
     notifyListeners();
   }
 
-  void takeSingleManualShot() {
-    if (isAutoCapturing) return;
+  Future<Uint8List?> _captureCameraPhoto() async {
+    final handler = cameraCaptureHandler;
+    if (handler == null) return null;
+    try {
+      final bytes = await handler().timeout(const Duration(seconds: 10));
+      if (bytes != null && bytes.isNotEmpty) return bytes;
+      debugPrint('[Studio] Handler kamera mengembalikan data kosong.');
+    } catch (error, stack) {
+      debugPrint('[Studio] Jepretan kamera gagal: $error\n$stack');
+    }
+    return null;
+  }
+
+  Future<Uint8List?> _applySelectedBackground(Uint8List originalBytes) async {
+    if (!cameraMode.usesVirtualBackground) return originalBytes;
+    if (!isBackgroundModeSupported) return originalBytes;
+
+    isProcessingBackground = true;
+    _safeNotify();
+    try {
+      final normalized = await BackgroundCompositor.normalizeForSegmentation(
+        originalBytes,
+      );
+      final segmenter = _backgroundSegmenter ??= createBackgroundSegmenter();
+      final mask = await segmenter.segment(normalized);
+      if (mask == null || !mask.isValid) {
+        throw Exception('Objek utama belum terdeteksi oleh ML Kit.');
+      }
+      final backgroundBytes = await _loadBackgroundBytes(
+        activeBackground.assetPath,
+      );
+      final composed = await BackgroundCompositor.compose(
+        subjectBytes: normalized,
+        backgroundBytes: backgroundBytes,
+        mask: mask,
+      );
+      if (composed == null || composed.isEmpty) {
+        throw Exception('Komposit background gagal dibuat.');
+      }
+      debugPrint('[Studio] Background berhasil diterapkan.');
+      return composed;
+    } catch (error) {
+      debugPrint('[Studio] Background dilewati: $error');
+      persistenceNotice =
+          'Background otomatis gagal diterapkan. Foto asli tetap disimpan.';
+      return originalBytes;
+    } finally {
+      isProcessingBackground = false;
+      _safeNotify();
+    }
+  }
+
+  Future<Uint8List> _loadBackgroundBytes(String assetPath) async {
+    final cached = _backgroundBytesCache[assetPath];
+    if (cached != null) return cached;
+    final data = await rootBundle.load(assetPath);
+    final bytes = data.buffer.asUint8List(
+      data.offsetInBytes,
+      data.lengthInBytes,
+    );
+    _backgroundBytesCache[assetPath] = bytes;
+    return bytes;
+  }
+
+  Future<void> takeSingleManualShot() async {
+    if (isCaptureBusy) return;
+    isManualCapturing = true;
     if (capturedSlots.length >= activeLayout.slots) {
       capturedSlots = [];
     }
     _triggerShutterFlash();
-    final nextShotNum = capturedSlots.length + 1;
-    final pose = (simulatedPoseIndex + nextShotNum) % 6;
-    simulatedPoseIndex = (simulatedPoseIndex + 1) % 6;
+    _safeNotify();
 
-    capturedSlots = [
-      ...capturedSlots,
-      CapturedShotData(
-        poseIndex: pose,
-        label: 'SHOT #$nextShotNum • STUDIO',
-        capturedAt: DateTime.now(),
-      ),
-    ];
-    notifyListeners();
+    try {
+      final rawBytes = await _captureCameraPhoto();
+      final imageBytes = rawBytes == null
+          ? null
+          : await _applySelectedBackground(rawBytes);
+      if (!isManualCapturing) return;
+
+      final nextShotNum = capturedSlots.length + 1;
+      final pose = (simulatedPoseIndex + nextShotNum) % 6;
+      simulatedPoseIndex = (simulatedPoseIndex + 1) % 6;
+      capturedSlots = [
+        ...capturedSlots,
+        CapturedShotData(
+          poseIndex: pose,
+          label: imageBytes != null
+              ? 'SHOT #$nextShotNum • STUDIO'
+              : 'SHOT #$nextShotNum • SIMULASI',
+          capturedAt: DateTime.now(),
+          imageBytes: imageBytes,
+        ),
+      ];
+    } finally {
+      isManualCapturing = false;
+      _safeNotify();
+    }
   }
 
   Future<void> startAutoPhotoSession(VoidCallback onComplete) async {
     if (isAutoCapturing) return;
     isAutoCapturing = true;
     capturedSlots = [];
-    notifyListeners();
+    _safeNotify();
+    var completed = false;
 
-    final totalNeeded = activeLayout.slots;
-    for (int shot = 1; shot <= totalNeeded; shot++) {
+    try {
+      final totalNeeded = activeLayout.slots;
+      for (int shot = 1; shot <= totalNeeded; shot++) {
+        if (!isAutoCapturing) break;
+        for (int c = shotIntervalSec; c > 0; c--) {
+          if (!isAutoCapturing) break;
+          countdownNumber = c;
+          _safeNotify();
+          await Future.delayed(const Duration(milliseconds: 900));
+        }
+        if (!isAutoCapturing) break;
+
+        countdownNumber = null;
+        _triggerShutterFlash();
+        final rawBytes = await _captureCameraPhoto();
+        if (!isAutoCapturing) break;
+        final imageBytes = rawBytes == null
+            ? null
+            : await _applySelectedBackground(rawBytes);
+        if (!isAutoCapturing) break;
+
+        final pose = (simulatedPoseIndex + shot) % 6;
+        simulatedPoseIndex = (simulatedPoseIndex + 1) % 6;
+        capturedSlots = [
+          ...capturedSlots,
+          CapturedShotData(
+            poseIndex: pose,
+            label: imageBytes != null
+                ? 'AUTO #$shot • STUDIO'
+                : 'AUTO #$shot • SIMULASI',
+            capturedAt: DateTime.now(),
+            imageBytes: imageBytes,
+          ),
+        ];
+        _safeNotify();
+        await Future.delayed(const Duration(milliseconds: 500));
+      }
+      completed = isAutoCapturing;
+    } finally {
+      isAutoCapturing = false;
+      countdownNumber = null;
+      isProcessingBackground = false;
+      _safeNotify();
+    }
+    if (completed) onComplete();
+  }
+
+  Future<void> _retakeSlot(int slotIndex) async {
+    isManualCapturing = true;
+    retakingSlotIndex = slotIndex;
+    _safeNotify();
+    try {
       for (int c = shotIntervalSec; c > 0; c--) {
+        if (!isManualCapturing) return;
         countdownNumber = c;
-        notifyListeners();
+        _safeNotify();
         await Future.delayed(const Duration(milliseconds: 900));
       }
       countdownNumber = null;
       _triggerShutterFlash();
+      final rawBytes = await _captureCameraPhoto();
+      if (!isManualCapturing) return;
+      final imageBytes = rawBytes == null
+          ? null
+          : await _applySelectedBackground(rawBytes);
+      if (!isManualCapturing) return;
 
-      final pose = (simulatedPoseIndex + shot) % 6;
+      final shot = CapturedShotData(
+        poseIndex: (simulatedPoseIndex + slotIndex + 1) % 6,
+        label: imageBytes != null
+            ? 'RETAKE #${slotIndex + 1} • STUDIO'
+            : 'RETAKE #${slotIndex + 1} • SIMULASI',
+        capturedAt: DateTime.now(),
+        imageBytes: imageBytes,
+      );
       simulatedPoseIndex = (simulatedPoseIndex + 1) % 6;
-      capturedSlots = [
-        ...capturedSlots,
-        CapturedShotData(
-          poseIndex: pose,
-          label: 'AUTO #$shot • POSE',
-          capturedAt: DateTime.now(),
-        ),
-      ];
-      notifyListeners();
-      await Future.delayed(const Duration(milliseconds: 500));
+      if (slotIndex < capturedSlots.length) {
+        final next = List<CapturedShotData>.from(capturedSlots);
+        next[slotIndex] = shot;
+        capturedSlots = next;
+      } else if (capturedSlots.length < activeLayout.slots) {
+        capturedSlots = [...capturedSlots, shot];
+      }
+    } finally {
+      isManualCapturing = false;
+      isProcessingBackground = false;
+      retakingSlotIndex = null;
+      countdownNumber = null;
+      _safeNotify();
     }
-
-    isAutoCapturing = false;
-    notifyListeners();
-    onComplete();
   }
 
   void _triggerShutterFlash() {
     flashEffect = true;
-    notifyListeners();
+    _safeNotify();
     Future.delayed(const Duration(milliseconds: 220), () {
       flashEffect = false;
-      notifyListeners();
+      _safeNotify();
     });
   }
 
@@ -487,7 +1011,12 @@ class StudioController extends ChangeNotifier {
       filterId: activeFilter.id,
       customFrameColor: activeLayout.frameColor,
       sticker: selectedSticker,
+      initialDurationSec: sessionDurationMin * 60,
       photos: filledShots,
+      cameraMode: cameraMode,
+      backgroundId: cameraMode.usesVirtualBackground
+          ? selectedBackgroundId
+          : null,
     );
 
     historyList = [newItem, ...historyList];
@@ -500,28 +1029,84 @@ class StudioController extends ChangeNotifier {
   // ==========================================
   // ACTION CONTROLLER: CUSTOM LAYOUT & DESIGN
   // ==========================================
-  void saveOrUpdateCustomLayout({
+
+  String? validateCustomLayout({
+    required String name,
+    required List<CustomSlotBox> slots,
+  }) {
+    if (name.trim().isEmpty) {
+      return 'Nama layout wajib diisi.';
+    }
+    if (slots.isEmpty) {
+      return 'Minimal harus ada 1 slot foto.';
+    }
+    if (slots.length > 6) {
+      return 'Maksimal 6 slot foto dalam 1 layout.';
+    }
+    const tolerance = 0.05;
+    final occupied = <Rect>[];
+    for (var index = 0; index < slots.length; index++) {
+      final slot = slots[index];
+      if (slot.w <= 0 || slot.h <= 0) {
+        return 'Ukuran slot ${index + 1} tidak valid.';
+      }
+      if (slot.x < -tolerance ||
+          slot.y < -tolerance ||
+          slot.x + slot.w > 100 + tolerance ||
+          slot.y + slot.h > 100 + tolerance) {
+        return 'Slot ${index + 1} keluar dari kanvas.';
+      }
+      final rect = Rect.fromLTWH(slot.x, slot.y, slot.w, slot.h);
+      for (var other = 0; other < occupied.length; other++) {
+        final overlap = occupied[other].intersect(rect);
+        if (overlap.width > 0.5 && overlap.height > 0.5) {
+          return 'Slot ${other + 1} dan slot ${index + 1} saling menimpa.';
+        }
+      }
+      occupied.add(rect);
+    }
+    return null;
+  }
+
+  String _generateCustomLayoutId() {
+    var candidate = 'custom-${DateTime.now().microsecondsSinceEpoch}';
+    var attempt = 0;
+    while (allLayouts.any((layout) => layout.id == candidate)) {
+      attempt++;
+      candidate = 'custom-${DateTime.now().microsecondsSinceEpoch}-$attempt';
+    }
+    return candidate;
+  }
+
+  Future<String?> saveOrUpdateCustomLayout({
     String? existingId,
     required String name,
     required Color frameColor,
     required Color textColor,
     required String watermark,
     String? customDesignPresetTheme,
-    String? customDesignImageUrl,
     Uint8List? customDesignBytes,
     required DesignLayerMode designLayerMode,
     required String canvasRatio,
+    double? customAspectRatio,
     required List<CustomSlotBox> customSlots,
-  }) {
-    final bool hasImportedDesign = customDesignPresetTheme != null ||
-        (customDesignImageUrl != null && customDesignImageUrl.isNotEmpty) ||
-        customDesignBytes != null;
+  }) async {
+    final validationError = validateCustomLayout(
+      name: name,
+      slots: customSlots,
+    );
+    if (validationError != null) return validationError;
 
+    if (existingId != null &&
+        !_customLayouts.any((item) => item.id == existingId)) {
+      return 'Layout bawaan tidak dapat diedit dari sini.';
+    }
+
+    final bool hasImportedDesign =
+        customDesignPresetTheme != null || customDesignBytes != null;
     final layoutObj = PhotoLayoutModel(
-      id: existingId ?? 'custom-${DateTime.now().millisecondsSinceEpoch}',
-      name: name.trim().isEmpty
-          ? 'Custom Design #${layouts.length + 1}'
-          : name.trim(),
+      id: existingId ?? _generateCustomLayoutId(),
+      name: name.trim(),
       slots: customSlots.length,
       cols: 1,
       frameColor: frameColor,
@@ -529,24 +1114,30 @@ class StudioController extends ChangeNotifier {
       accentTag: hasImportedDesign ? 'Imported Design' : 'Custom Layout',
       watermark: watermark.trim(),
       customDesignPresetTheme: customDesignPresetTheme,
-      customDesignImageUrl: customDesignImageUrl,
       customDesignBytes: customDesignBytes,
+      customAspectRatio: customAspectRatio,
       designLayerMode: designLayerMode,
       canvasRatio: canvasRatio,
       customSlots: List<CustomSlotBox>.from(customSlots),
+      isCustom: true,
     );
 
     if (existingId != null) {
-      layouts = layouts
-          .map((item) => item.id == existingId ? layoutObj : item)
-          .toList();
+      final index = _customLayouts.indexWhere((item) => item.id == existingId);
+      _customLayouts[index] = layoutObj;
     } else {
-      layouts = [layoutObj, ...layouts];
+      _customLayouts.insert(0, layoutObj);
     }
 
     selectedLayoutId = layoutObj.id;
     capturedSlots = [];
-    notifyListeners();
+    _safeNotify();
+    await _persistCustomLayouts();
+    await _persistString('studio.layoutId', layoutObj.id);
+    debugPrint(
+      '[Studio] Layout custom "${layoutObj.name}" disimpan (${layoutObj.slots} slot).',
+    );
+    return null;
   }
 
   // ==========================================
@@ -579,7 +1170,9 @@ class StudioController extends ChangeNotifier {
   void updateProfileInfo({required String name, required String phone}) {
     currentUser = currentUser.copyWith(
       name: name.trim().isEmpty ? currentUser.name : name.trim(),
-      phoneBackup: phone.trim().isEmpty ? currentUser.phoneBackup : phone.trim(),
+      phoneBackup: phone.trim().isEmpty
+          ? currentUser.phoneBackup
+          : phone.trim(),
     );
     notifyListeners();
   }
@@ -590,8 +1183,19 @@ class StudioController extends ChangeNotifier {
   }
 
   @override
+  void notifyListeners() {
+    if (!_disposed) super.notifyListeners();
+  }
+
+  @override
   void dispose() {
+    _disposed = true;
     _sessionTimer?.cancel();
+    final segmenter = _backgroundSegmenter;
+    _backgroundSegmenter = null;
+    if (segmenter != null) {
+      unawaited(segmenter.close());
+    }
     super.dispose();
   }
 }

@@ -9,7 +9,8 @@ enum AuthStatus {
 /// Model Data Pengguna (Akun Google Gmail atau Nomor Handphone OTP)
 class UserProfile {
   final String name;
-  final String method; // 'Google Account (Gmail)' atau 'Nomor Handphone (OTP SMS)'
+  final String
+  method; // 'Google Account (Gmail)' atau 'Nomor Handphone (OTP SMS)'
   final String identifier; // Alamat email atau nomor telepon
   final String phoneBackup;
   final String avatarInitials;
@@ -43,6 +44,28 @@ class UserProfile {
       avatarInitials: avatarInitials ?? this.avatarInitials,
       tier: tier ?? this.tier,
       joinDate: joinDate ?? this.joinDate,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'name': name,
+    'method': method,
+    'identifier': identifier,
+    'phoneBackup': phoneBackup,
+    'avatarInitials': avatarInitials,
+    'tier': tier,
+    'joinDate': joinDate,
+  };
+
+  factory UserProfile.fromJson(Map<String, dynamic> json) {
+    return UserProfile(
+      name: json['name'] as String? ?? 'Member Baroedak',
+      method: json['method'] as String? ?? 'Google Account (Gmail)',
+      identifier: json['identifier'] as String? ?? '',
+      phoneBackup: json['phoneBackup'] as String? ?? '',
+      avatarInitials: json['avatarInitials'] as String? ?? 'MB',
+      tier: json['tier'] as String? ?? 'Member Reguler',
+      joinDate: json['joinDate'] as String? ?? '10 Nov 2026',
     );
   }
 }

@@ -1,6 +1,12 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.CAMERA"/>
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"/>
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"/>
+    <!-- Kamera wajib (hardware), tapi kita set required="false" karena bisa pakai kamera depan/belakang virtual/emul -->
+    <uses-feature android:name="android.hardware.camera" android:required="false"/>
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false"/>
     <application
-        android:label="bussines_intelligence"
+        android:label="Baroedak Photobooth"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity

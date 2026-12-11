@@ -1,46 +1,82 @@
 <!DOCTYPE html>
 <html>
 <head>
-  <!--
-    If you are serving your web app in a path other than the root, change the
-    href value below to reflect the base path you are serving from.
-
-    The path provided below has to start and end with a slash "/" in order for
-    it to work correctly.
-
-    For more details:
-    * https://developer.mozilla.org/en-US/docs/Web/HTML/Element/base
-
-    This is a placeholder for base href that will be replaced by the value of
-    the `--base-href` argument provided to `flutter build`.
-  -->
   <base href="$FLUTTER_BASE_HREF">
 
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
-  <meta name="description" content="A new Flutter project.">
+  <meta name="description" content="Baroedak Photobooth - studio photobooth pastel dengan frame, effect, dan layout custom.">
+  <meta name="theme-color" content="#FB7185">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
   <!-- iOS meta tags & icons -->
   <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content="bussines_intelligence">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Baroedak Photobooth">
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
 
   <!-- Favicon -->
   <link rel="icon" type="image/png" href="favicon.png"/>
 
-  <title>bussines_intelligence</title>
+  <title>Baroedak Photobooth</title>
   <link rel="manifest" href="manifest.json">
 </head>
 <body>
-  <!--
-    You can customize the "flutter_bootstrap.js" script.
-    This is useful to provide a custom configuration to the Flutter loader
-    or to give the user feedback during the initialization process.
+  <!-- Splash screen -->
+  <div id="splash-screen" style="
+      position: fixed;
+      inset: 0;
+      background: #FB7185;
+      z-index: 9999;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: opacity 0.5s ease-out, visibility 0.5s ease-out;
+  ">
+    <div style="
+        text-align: center;
+        color: white;
+        font-family: 'PlusJakartaSans', sans-serif;
+    ">
+      <div style="
+          width: 64px;
+          height: 64px;
+          background: white;
+          border-radius: 50%;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          margin-bottom: 24px;
+          box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+      ">
+        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#FB7185" stroke-width="3">
+          <circle cx="12" cy="12" r="10"/>
+          <polyline points="8 12 12 16 16 12"/>
+        </svg>
+      </div>
+      <h1 style="font-size: 24px; font-weight: 800; letter-spacing: -0.5px;">Baroedak</h1>
+      <p style="font-size: 14px; opacity: 0.9;">Studio Photobooth</p>
+    </div>
+  </div>
 
-    For more details:
-    * https://docs.flutter.dev/platform-integration/web/initialization
-  -->
+  <script>
+    (function () {
+      var splash = document.getElementById('splash-screen');
+      function hideSplash() {
+        if (!splash) return;
+        splash.style.opacity = '0';
+        splash.style.visibility = 'hidden';
+        setTimeout(function () { if (splash) splash.remove(); }, 600);
+        splash = null;
+      }
+      // Event resmi Flutter web saat frame pertama sudah tampil
+      window.addEventListener('flutter-first-frame', hideSplash);
+      // Fallback kalau event tidak muncul
+      setTimeout(hideSplash, 10000);
+    })();
+  </script>
+
+  <!-- WAJIB: ini yang memuat Flutter -->
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>
